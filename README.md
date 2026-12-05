@@ -1,58 +1,47 @@
-# Gabinetes Eléctricos del Bajío · caso académico
+# Gabinetes Eléctricos del Bajío
 
-Proyecto Python para abrir directamente en VS Code. Integra la base **Rutas del Bajío** del segundo parcial (clientes, rutas, pedidos y carga por lote) con inventario de materia prima, órdenes de producción y control de calidad del caso P3. El código simula registros digitales: no representa fabricación ni mediciones en una planta real.
+Proyecto académico en Python para VS Code. Integra clientes, rutas y pedidos del segundo parcial con inventario de materiales, órdenes de producción y calidad. Los registros representan una **simulación digital** de PED-0101: no se fabrican gabinetes ni se miden tiempos en planta.
 
-## Abrir y ejecutar en VS Code
+## Inicio rápido
 
-1. Abrir esta carpeta con **File → Open Folder**.
-2. Seleccionar Python 3.10 o superior en **Python: Select Interpreter**.
-3. Abrir una terminal en la raíz de la carpeta.
-4. Ejecutar `python -m fabrica verificar` para consultar materiales, capacidad y puntos de inspección sin modificar archivos.
-5. Ejecutar `python -m fabrica demo` para simular la cadena PED-0101 → OP-0101 → retiro de materiales → 20 gabinetes aprobados → ruta. La demostración usa una carpeta temporal y deja `datos/` intacta.
-6. Para las pruebas, instalar `pytest` con `python -m pip install pytest` y ejecutar `python -m pytest -q`.
+Abre la carpeta raíz del repositorio en VS Code, selecciona Python 3.10 o superior y ejecuta desde la terminal integrada:
 
-Las dos configuraciones de `.vscode/launch.json` permiten iniciar los comandos con **Run and Debug**. No se requiere una interfaz gráfica ni servicios externos.
+```powershell
+python -m fabrica verificar
+python -m fabrica demo
+```
 
-## Resultado esperado del caso
-
-| Indicador | Resultado |
-|---|---:|
-| Material para 20 gabinetes | Suficiente |
-| Lámina / tornillos / pintura / cable requeridos | 120 kg / 320 piezas / 10 L / 60 m |
-| Pintura posterior al retiro | 70 L (bajo mínimo de 100 L) |
-| Primera unidad | 50 min |
-| Lote ideal con solapamiento | 278 min |
-| Cuello de botella | EST-03, 12 min/unidad |
-| Takt supuesto | 450 / 20 = 22.5 min/unidad |
-| Inspecciones | EST-03, EST-04, EST-06 |
-
-**Supuestos:** turno de 8 horas con 30 minutos de descanso, una unidad simultánea por estación, transferencia inmediata, sin paros ni retrabajo en el cálculo ideal. El caso solo proporciona tiempos estándar. El programa no calcula una fecha real de entrega porque el caso no especifica hora ni calendario de trabajo.
+`verificar` consulta los CSV sin modificarlos. `demo` trabaja con una copia temporal: crea OP-0101, retira materiales, registra 20 unidades conformes y usa una ruta **ficticia** para mostrar el despacho. Los archivos originales de `datos/` conservan PED-0101 pendiente y sin ruta. `.vscode/launch.json` ofrece ambos comandos en **Run and Debug**.
 
 ## Estructura
 
-```text
-fabrica/       inventario, órdenes, calidad, capacidad y comandos
-rutas_app/     base P2 extraída del cuaderno aportado por el equipo
-datos/         CSV del caso y registros de demostración
-tests/         86 pruebas de P2 y 7 de integración P1–P3
-.vscode/       configuraciones de ejecución
-```
+| Ruta | Contenido |
+| --- | --- |
+| `fabrica/sistema.py` | Inventario, órdenes, avances, calidad, capacidad y persistencia P3. |
+| `fabrica/__main__.py` | Comandos `verificar` y `demo`. |
+| `rutas_app/` | Entidades y gestores P2 recuperados del cuaderno del equipo. |
+| `datos/` | CSV iniciales del caso y registros vacíos de producción. |
+| `tests/` | Comprobaciones automatizadas heredadas de P2 y de integración para revisión de QA. |
+| `docs/` | Contratos del código, datos y traspaso a pruebas. |
 
-Los registros de `CLI-010` y `PED-0101` provienen del caso. **El teléfono, `RUTA-010`, su distancia, tiempo y transportista son datos ficticios añadidos únicamente para mostrar el despacho digital**. El pedido comienza pendiente y sin ruta, tal como indica el caso. No se presenta la ruta ficticia como un dato oficial.
+## Documentación del código
 
-## Reglas de integridad
+- [Arquitectura y recorrido](docs/ARQUITECTURA_CODIGO.md)
+- [API de `Fabrica`](docs/API_FABRICA.md)
+- [Diccionario de CSV](docs/DATOS_CSV.md)
+- [Entrega a Ángel para pruebas](docs/GUIA_QA_ANGEL.md)
 
-- `Fabrica.validar_orden` comprueba el pedido y la lista de materiales.
-- `Fabrica.liberar_orden` rechaza faltantes y escribe juntos inventario, movimientos y orden. Un diario de recuperación restaura los CSV previos si la escritura falla o se interrumpe.
-- El mínimo de stock genera alerta, pero por sí solo no bloquea la orden; el caso no prescribe ese bloqueo.
-- `Fabrica.procesar_unidad` exige secuencia EST-01→EST-06. Un rechazo en EST-03, EST-04 o EST-06 retiene la orden hasta `retrabajar` y aprobar nuevamente la etapa.
-- `Fabrica.terminar_orden` exige que todas las unidades estén aprobadas y empacadas.
-- `Fabrica.despachar` exige orden terminada, pedido vinculado y ruta compatible; utiliza los métodos P2 para asignar ruta y pasar a `en_transito`.
+## Cifras y supuestos del caso
 
-**Límite técnico:** el diario P3 presupone un único proceso escritor. Los gestores originales P2 conservan sus propias reglas de persistencia; su operación de despacho no forma una transacción atómica con los CSV de producción. Para concurrencia o uso real se recomienda una base de datos con transacciones.
+PED-0101 solicita 20 gabinetes GAB-400. La BOM total es 120 kg de lámina, 320 tornillos, 10 L de pintura y 60 m de cable. La pintura inicial (80 L) está por debajo del mínimo (100 L), pero alcanza para el pedido: el mínimo genera alerta, no bloqueo. Los tiempos estándar de EST-01 a EST-06 son 6, 8, 12, 10, 9 y 5 min. Con un turno **supuesto** de 450 min, el cuello es EST-03 (12 min/unidad), el takt es 22.5 min/unidad y el lote ideal solapado requiere 278 min. No se calcula una fecha real de entrega.
 
-El PDF de documentación de Eli y Frida se entrega por separado del repositorio. Este repositorio contiene únicamente el proyecto de Python para VS Code, sus datos de demostración y las pruebas.
+`RUTA-010`, su distancia, tiempo y transportista, así como el teléfono de demostración, son datos ficticios. No se presentan como información oficial del caso.
 
-## Procedencia
+## Responsabilidades
 
-`rutas_app/` y sus cuatro archivos de pruebas se extrajeron del cuaderno del segundo parcial aportado por el equipo. `fabrica/`, los CSV P3, las siete pruebas de integración y esta documentación se añadieron para la entrega final. Los resultados de 93 pruebas aprobadas corresponden a una ejecución local de esta versión; no son una medición de planta.
+- **Elizabeth Ramírez:** arquitectura, flujo e integración.
+- **Frida Alondra Ramos Hernández:** implementación y documentación técnica del código.
+- **Ángel Yazzib:** ejecución, ampliación, evidencia y reporte formal de pruebas. Los archivos de `tests/` no sustituyen su revisión ni constituyen aprobación atribuida a él.
+- **Villalpando:** integración editorial del trabajo de equipo.
+
+La escritura conjunta de inventario, movimientos y orden usa un diario de recuperación bajo el supuesto de **un solo proceso escritor**. El despacho P2 y los CSV de producción no comparten una transacción única.
