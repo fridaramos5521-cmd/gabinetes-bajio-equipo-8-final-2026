@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from fabrica import Fabrica, TransicionOrdenError
+from fabrica import Fabrica, MaterialInsuficienteError, TransicionOrdenError
 
 
 @pytest.fixture
@@ -168,3 +168,159 @@ def test_disponibilidad_exacta_permite_liberar_sin_stock_negativo(sistema):
 
     assert all(m["existencia"] == "0" for m in inventario)
     assert len(sistema._leer("movimientos.csv")) == 4
+
+#Verificar que el sistema revalide el inventario antes de liberar la orden, y si hay insuficiencia, no se realicen cambios en los archivos.
+def test_revalidar_inventario_antes_de_liberar(sistema):
+    sistema.crear_orden("OP-QA-03", None, "GAB-400", 20)
+
+    assert sistema.validar_orden("OP-QA-03") == "validada"
+
+    # El inventario cambia después de validar la orden.
+    ruta = sistema.datos / "inventario.csv"
+
+    with ruta.open("r", newline="", encoding="utf-8") as archivo:
+        lector = csv.DictReader(archivo)
+        campos = lector.fieldnames
+        filas = list(lector)
+
+    for fila in filas:
+        if fila["material_id"] == "MP-003":
+            fila["existencia"] = "5"
+
+    with ruta.open("w", newline="", encoding="utf-8") as archivo:
+        escritor = csv.DictWriter(archivo, fieldnames=campos)
+        escritor.writeheader()
+        escritor.writerows(filas)
+
+    # Se conserva el estado inmediatamente anterior al intento.
+    inventario_original = (sistema.datos / "inventario.csv").read_bytes()
+    movimientos_originales = (sistema.datos / "movimientos.csv").read_bytes()
+    ordenes_originales = (sistema.datos / "ordenes.csv").read_bytes()
+
+    with pytest.raises(MaterialInsuficienteError, match="MP-003"):
+        sistema.liberar_orden("OP-QA-03")
+
+    assert (sistema.datos / "inventario.csv").read_bytes() == inventario_original
+    assert (sistema.datos / "movimientos.csv").read_bytes() == movimientos_originales
+    assert (sistema.datos / "ordenes.csv").read_bytes() == ordenes_originales
+
+#Comprueba que los puntos de inspección EST-04 y EST-06 puedan rechazar unidades y exigir retrabajo.
+@pytest.mark.parametrize(
+    ("estacion_rechazo", "secuencia"),
+    [
+        pytest.param("EST-04", 4, id="pintura"),
+        pytest.param("EST-06", 6, id="inspeccion-final"),
+    ],
+)
+def test_rechazo_y_retrabajo_en_inspecciones(
+    sistema, estacion_rechazo, secuencia
+):
+    sistema.crear_orden("OP-QA-04", None, "GAB-400", 1)
+    sistema.validar_orden("OP-QA-04")
+    sistema.liberar_orden("OP-QA-04")
+
+    # La unidad avanza hasta la estación de inspección.
+    for etapa in range(1, secuencia):
+        sistema.procesar_unidad("OP-QA-04", 1, f"EST-{etapa:02}")
+
+    sistema.procesar_unidad(
+        "OP-QA-04",
+        1,
+        estacion_rechazo,
+        aprobado=False,
+        observaciones="Defecto detectado durante inspección QA",
+    )
+
+    assert sistema.avance("OP-QA-04")["estado"] == "retenida_calidad"
+
+    # Se autoriza el retrabajo y se repite la misma estación.
+    sistema.retrabajar("OP-QA-04")
+
+    sistema.procesar_unidad("OP-QA-04", 1, estacion_rechazo)
+
+    # Continúa por las estaciones restantes.
+    for etapa in range(secuencia + 1, 7):
+        sistema.procesar_unidad("OP-QA-04", 1, f"EST-{etapa:02}")
+
+    assert sistema.avance("OP-QA-04")["aprobadas_empacadas"] == 1
+
+    sistema.terminar_orden("OP-QA-04")
+
+    assert sistema.avance("OP-QA-04")["estado"] == "terminada"
+
+#comprueba que el sistema no permita registrar un rechazo de calidad cuando:
+#- No se proporcionan observaciones.
+#- Se intenta rechazar una estación que no requiere inspección.
+@pytest.mark.parametrize(
+    ("estacion", "previas", "observaciones", "mensaje"),
+    [
+        pytest.param(
+            "EST-03",
+            ["EST-01", "EST-02"],
+            "",
+            "El rechazo requiere observaciones",
+            id="sin-observaciones",
+        ),
+        pytest.param(
+            "EST-01",
+            [],
+            "Defecto detectado",
+            "El rechazo de calidad solo se registra",
+            id="estacion-sin-inspeccion",
+        ),
+    ],
+)
+
+def test_rechazos_invalidos_no_se_registran(
+    sistema, estacion, previas, observaciones, mensaje
+):
+    sistema.crear_orden("OP-QA-05", None, "GAB-400", 1)
+    sistema.validar_orden("OP-QA-05")
+    sistema.liberar_orden("OP-QA-05")
+
+    for previa in previas:
+        sistema.procesar_unidad("OP-QA-05", 1, previa)
+
+    avances_originales = (
+        sistema.datos / "avances.csv"
+    ).read_bytes()
+
+    estado_original = sistema.avance("OP-QA-05")["estado"]
+
+    with pytest.raises(ValueError, match=mensaje):
+        sistema.procesar_unidad(
+            "OP-QA-05",
+            1,
+            estacion,
+            aprobado=False,
+            observaciones=observaciones,
+        )
+
+    assert (
+        sistema.datos / "avances.csv"
+    ).read_bytes() == avances_originales
+
+    assert sistema.avance("OP-QA-05")["estado"] == estado_original
+
+#Verifica que el sistema no permita terminar la orden si hay unidades que no han pasado por todas las estaciones de inspección y empaque.
+def test_no_terminar_orden_con_unidades_incompletas(sistema):
+    sistema.crear_orden("OP-QA-06", None, "GAB-400", 1)
+    sistema.validar_orden("OP-QA-06")
+    sistema.liberar_orden("OP-QA-06")
+
+    # La unidad completa las primeras cinco estaciones.
+    for etapa in range(1, 6):
+        sistema.procesar_unidad(
+            "OP-QA-06", 1, f"EST-{etapa:02}"
+        )
+
+    with pytest.raises(
+        TransicionOrdenError,
+        match="Faltan unidades aprobadas y empacadas",
+    ):
+        sistema.terminar_orden("OP-QA-06")
+
+    progreso = sistema.avance("OP-QA-06")
+
+    assert progreso["estado"] == "en_produccion"
+    assert progreso["aprobadas_empacadas"] == 0
