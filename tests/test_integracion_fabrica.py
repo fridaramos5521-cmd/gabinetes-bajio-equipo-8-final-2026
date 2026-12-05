@@ -104,3 +104,27 @@ def test_cadena_completa_hasta_despacho_simulado(sistema):
     assert sistema.avance("OP-0101")["aprobadas_empacadas"] == 20
     assert sistema.pedidos.buscar_pedido("PED-0101").situacion == "en_transito"
     assert sistema.pedidos.buscar_pedido("PED-0101").ruta.clave == "RUTA-010"
+
+
+@pytest.mark.parametrize(
+    ("pedido_id", "producto", "cantidad"),
+    [
+        pytest.param("PED-9999", "GAB-400", 20, id="pedido-inexistente"),
+        pytest.param("PED-0101", "GAB-999", 20, id="producto-distinto"),
+        pytest.param("PED-0101", "GAB-400", 19, id="cantidad-distinta"),
+    ],
+)
+#Rechaza la creación de orden si el pedido no existe o el producto/cantidad no coinciden, sin modificar el archivo de órdenes.
+def test_rn04_rechaza_vinculo_invalido_sin_crear_orden(
+    sistema, pedido_id, producto, cantidad
+):
+    ruta_ordenes = sistema.datos / "ordenes.csv"
+    contenido_original = ruta_ordenes.read_bytes()
+
+    with pytest.raises(
+        ValueError,
+        match="El pedido no existe o producto/cantidad no coinciden",
+    ):
+        sistema.crear_orden("OP-QA-01", pedido_id, producto, cantidad)
+
+    assert ruta_ordenes.read_bytes() == contenido_original
