@@ -25,13 +25,32 @@ def _imprimir_verificacion(sistema: Fabrica) -> Pedido:
     for material in materiales:
         print(
             material["material_id"],
-            "requiere", material["requerido"],
-            "remanente", material["remanente"],
-            "alerta mínimo", material["bajo_minimo"],
+            "requiere",
+            material["requerido"],
+            "remanente",
+            material["remanente"],
+            "alerta mínimo",
+            material["bajo_minimo"],
         )
-    print("Primera unidad:", capacidad["primera_unidad_min"], "min; lote ideal:", capacidad["lote_min"], "min")
-    print("Cuello:", ", ".join(capacidad["cuellos"]), capacidad["cuello_min"], "min/unidad")
-    print("Takt:", capacidad["takt_min"], "min/unidad; calidad:", ", ".join(capacidad["inspecciones"]))
+    print(
+        "Primera unidad:",
+        capacidad["primera_unidad_min"],
+        "min; lote ideal:",
+        capacidad["lote_min"],
+        "min",
+    )
+    print(
+        "Cuello:",
+        ", ".join(capacidad["cuellos"]),
+        capacidad["cuello_min"],
+        "min/unidad",
+    )
+    print(
+        "Takt:",
+        capacidad["takt_min"],
+        "min/unidad; calidad:",
+        ", ".join(capacidad["inspecciones"]),
+    )
     return pedido
 
 
@@ -46,7 +65,10 @@ def _ejecutar_demo(sistema: Fabrica, pedido: Pedido) -> None:
     sistema.terminar_orden("OP-0101")
     print("Simulación digital:", sistema.avance("OP-0101"))
     sistema.despachar("OP-0101", "RUTA-010")
-    print("Pedido P2 tras despacho simulado:", sistema.pedidos.buscar_pedido("PED-0101").situacion)
+    print(
+        "Pedido P2 tras despacho simulado:",
+        sistema.pedidos.buscar_pedido("PED-0101").situacion,
+    )
     print("La demostración usó una copia temporal; datos/ permanece sin cambios.")
 
 
@@ -54,7 +76,11 @@ def main() -> None:
     """Selecciona una consulta sin cambios o una demo aislada del caso."""
     parser = argparse.ArgumentParser(description="Gabinetes Eléctricos del Bajío")
     parser.add_argument("comando", choices=["verificar", "demo"])
-    parser.add_argument("--datos", type=Path, default=Path(__file__).resolve().parent.parent / "datos")
+    parser.add_argument(
+        "--datos",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent / "datos",
+    )
     args = parser.parse_args()
     if args.comando == "verificar":
         _imprimir_verificacion(Fabrica(args.datos))

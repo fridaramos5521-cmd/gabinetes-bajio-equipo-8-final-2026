@@ -14,8 +14,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from rutas_app.gestor_clientes import GestorClientes
-from rutas_app.gestor_rutas import GestorRutas
 from rutas_app.gestor_pedidos import GestorPedidos
+from rutas_app.gestor_rutas import GestorRutas
 
 
 class MaterialInsuficienteError(ValueError):
@@ -29,10 +29,22 @@ class TransicionOrdenError(ValueError):
 ESQUEMAS = {
     "inventario.csv": ["material_id", "nombre", "unidad", "existencia", "stock_minimo"],
     "lista_materiales.csv": ["producto_id", "material_id", "cantidad_por_unidad", "unidad"],
-    "estaciones.csv": ["estacion_id", "nombre", "secuencia", "tiempo_estandar_min", "requiere_inspeccion"],
+    "estaciones.csv": [
+        "estacion_id",
+        "nombre",
+        "secuencia",
+        "tiempo_estandar_min",
+        "requiere_inspeccion",
+    ],
     "ordenes.csv": ["orden_id", "pedido_id", "producto_id", "cantidad", "estado"],
     "movimientos.csv": ["orden_id", "material_id", "cantidad", "tipo"],
-    "avances.csv": ["orden_id", "unidad", "estacion_id", "resultado", "observaciones"],
+    "avances.csv": [
+        "orden_id",
+        "unidad",
+        "estacion_id",
+        "resultado",
+        "observaciones",
+    ],
 }
 
 
@@ -69,7 +81,9 @@ class Fabrica:
         self._recuperar()
         self.clientes = GestorClientes(self.datos / "clientes.csv")
         self.rutas = GestorRutas(self.datos / "rutas.csv")
-        self.pedidos = GestorPedidos(self.clientes, self.rutas, self.datos / "pedidos.csv")
+        self.pedidos = GestorPedidos(
+            self.clientes, self.rutas, self.datos / "pedidos.csv"
+        )
         self._leer_todo()
 
     def _recuperar(self) -> None:
@@ -103,8 +117,8 @@ class Fabrica:
             if nombre in ("ordenes.csv", "movimientos.csv", "avances.csv"):
                 return []
             raise FileNotFoundError(ruta)
-        with ruta.open("r", encoding="utf-8-sig", newline="") as f:
-            lector = csv.DictReader(f)
+        with ruta.open("r", encoding="utf-8-sig", newline="") as archivo:
+            lector = csv.DictReader(archivo)
             if lector.fieldnames != ESQUEMAS[nombre]:
                 raise ValueError(f"Encabezado inválido en {nombre}")
             filas = list(lector)
@@ -115,17 +129,19 @@ class Fabrica:
     def _leer_todo(self) -> None:
         """Actualiza las tablas en memoria y valida claves y secuencias básicas."""
         self.tablas = {nombre: self._leer(nombre) for nombre in ESQUEMAS}
-        inv = self.tablas["inventario.csv"]
-        if len({f["material_id"] for f in inv}) != len(inv):
+        inventario = self.tablas["inventario.csv"]
+        if len({fila["material_id"] for fila in inventario}) != len(inventario):
             raise ValueError("Material duplicado")
-        for f in inv:
-            _decimal(f["existencia"], "existencia")
-            _decimal(f["stock_minimo"], "stock_minimo")
+        for fila in inventario:
+            _decimal(fila["existencia"], "existencia")
+            _decimal(fila["stock_minimo"], "stock_minimo")
         estaciones = self.tablas["estaciones.csv"]
-        seq = sorted(int(f["secuencia"]) for f in estaciones)
-        if seq != list(range(1, len(estaciones) + 1)) or len({f["estacion_id"] for f in estaciones}) != len(estaciones):
+        secuencias = sorted(int(fila["secuencia"]) for fila in estaciones)
+        claves = {fila["estacion_id"] for fila in estaciones}
+        if secuencias != list(range(1, len(estaciones) + 1)) or len(claves) != len(estaciones):
             raise ValueError("Estaciones duplicadas o secuencia incompleta")
-        if len({f["orden_id"] for f in self.tablas["ordenes.csv"]}) != len(self.tablas["ordenes.csv"]):
+        ordenes = self.tablas["ordenes.csv"]
+        if len({fila["orden_id"] for fila in ordenes}) != len(ordenes):
             raise ValueError("Orden duplicada")
 
     def _guardar(self, cambios: dict[str, list[dict[str, str]]]) -> None:
@@ -138,19 +154,29 @@ class Fabrica:
         respaldo = {}
         for nombre in cambios:
             ruta = self.datos / nombre
-            respaldo[nombre] = base64.b64encode(ruta.read_bytes()).decode() if ruta.exists() else None
+            respaldo[nombre] = (
+                base64.b64encode(ruta.read_bytes()).decode()
+                if ruta.exists()
+                else None
+            )
         diario = self.datos / ".transaccion_pendiente.json"
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.datos, delete=False) as f:
-            json.dump(respaldo, f)
-            diario_temp = Path(f.name)
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=self.datos, delete=False
+        ) as archivo:
+            json.dump(respaldo, archivo)
+            diario_temp = Path(archivo.name)
         os.replace(diario_temp, diario)
         try:
             for nombre, filas in cambios.items():
-                with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="", dir=self.datos, delete=False) as f:
-                    escritor = csv.DictWriter(f, fieldnames=ESQUEMAS[nombre])
+                with tempfile.NamedTemporaryFile(
+                    "w", encoding="utf-8", newline="", dir=self.datos, delete=False
+                ) as archivo:
+                    escritor = csv.DictWriter(
+                        archivo, fieldnames=ESQUEMAS[nombre]
+                    )
                     escritor.writeheader()
                     escritor.writerows(filas)
-                    temporal = Path(f.name)
+                    temporal = Path(archivo.name)
                 os.replace(temporal, self.datos / nombre)
             diario.unlink()
         except Exception:
@@ -176,27 +202,53 @@ class Fabrica:
 
     def _disponibilidad(self, producto: str, cantidad: int) -> list[dict]:
         """Calcula materiales con las tablas cargadas y valida BOM y unidades."""
-        if isinstance(cantidad, bool) or not isinstance(cantidad, int) or cantidad <= 0:
+        if (
+            isinstance(cantidad, bool)
+            or not isinstance(cantidad, int)
+            or cantidad <= 0
+        ):
             raise ValueError("La cantidad debe ser un entero positivo")
-        inventario = {f["material_id"]: f for f in self.tablas["inventario.csv"]}
-        bom = [f for f in self.tablas["lista_materiales.csv"] if f["producto_id"] == producto]
-        if not bom or len({f["material_id"] for f in bom}) != len(bom):
+        inventario = {
+            fila["material_id"]: fila for fila in self.tablas["inventario.csv"]
+        }
+        bom = [
+            fila
+            for fila in self.tablas["lista_materiales.csv"]
+            if fila["producto_id"] == producto
+        ]
+        if not bom or len({fila["material_id"] for fila in bom}) != len(bom):
             raise ValueError("BOM inexistente o material duplicado")
         resultado = []
-        for f in bom:
-            mid = f["material_id"]
-            if mid not in inventario or f["unidad"] != inventario[mid]["unidad"]:
-                raise ValueError(f"Material o unidad incompatible: {mid}")
-            i = inventario[mid]
-            requerido = _decimal(f["cantidad_por_unidad"], "cantidad_por_unidad") * cantidad
-            disponible = _decimal(i["existencia"], "existencia")
-            minimo = _decimal(i["stock_minimo"], "stock_minimo")
-            resultado.append({"material_id": mid, "requerido": requerido, "disponible": disponible,
-                              "suficiente": disponible >= requerido, "remanente": disponible - requerido,
-                              "bajo_minimo": disponible < minimo or disponible - requerido < minimo})
+        for componente in bom:
+            material_id = componente["material_id"]
+            if (
+                material_id not in inventario
+                or componente["unidad"] != inventario[material_id]["unidad"]
+            ):
+                raise ValueError(f"Material o unidad incompatible: {material_id}")
+            material = inventario[material_id]
+            requerido = (
+                _decimal(componente["cantidad_por_unidad"], "cantidad_por_unidad")
+                * cantidad
+            )
+            disponible = _decimal(material["existencia"], "existencia")
+            minimo = _decimal(material["stock_minimo"], "stock_minimo")
+            remanente = disponible - requerido
+            resultado.append(
+                {
+                    "material_id": material_id,
+                    "requerido": requerido,
+                    "disponible": disponible,
+                    "suficiente": disponible >= requerido,
+                    "remanente": remanente,
+                    "bajo_minimo": disponible < minimo or remanente < minimo,
+                }
+            )
         return resultado
 
-    def crear_orden(self, orden_id: str, pedido_id: str | None, producto: str, cantidad: int) -> dict:
+    def crear_orden(
+        self, orden_id: str, pedido_id: str | None, producto: str, cantidad: int
+    ) -> dict:
         """Crea una orden única en estado ``creada`` y devuelve su registro.
 
         Si se proporciona ``pedido_id``, el pedido P2 debe estar pendiente y
@@ -204,7 +256,9 @@ class Fabrica:
         inventario. La operación valida la BOM, pero no retira materiales.
         """
         self._leer_todo()
-        if not orden_id or any(f["orden_id"] == orden_id for f in self.tablas["ordenes.csv"]):
+        if not orden_id or any(
+            fila["orden_id"] == orden_id for fila in self.tablas["ordenes.csv"]
+        ):
             raise ValueError("Orden vacía o duplicada")
         if pedido_id:
             pedido = self.pedidos.buscar_pedido(pedido_id)
@@ -213,8 +267,13 @@ class Fabrica:
             if pedido.situacion != "pendiente":
                 raise ValueError("El pedido debe seguir pendiente")
         self._disponibilidad(producto, cantidad)
-        orden = {"orden_id": orden_id, "pedido_id": pedido_id or "", "producto_id": producto,
-                 "cantidad": str(cantidad), "estado": "creada"}
+        orden = {
+            "orden_id": orden_id,
+            "pedido_id": pedido_id or "",
+            "producto_id": producto,
+            "cantidad": str(cantidad),
+            "estado": "creada",
+        }
         self.tablas["ordenes.csv"].append(orden)
         self._guardar({"ordenes.csv": self.tablas["ordenes.csv"]})
         return orden.copy()
@@ -225,11 +284,18 @@ class Fabrica:
         Puede repetirse cuando la orden estaba en espera. Devuelve el estado
         guardado; todavía no modifica el inventario.
         """
-        self._leer_todo(); orden = self._orden(orden_id)
+        self._leer_todo()
+        orden = self._orden(orden_id)
         if orden["estado"] not in ("creada", "espera_material"):
             raise TransicionOrdenError("Solo se valida una orden creada o en espera")
-        disponible = self._disponibilidad(orden["producto_id"], int(orden["cantidad"]))
-        orden["estado"] = "validada" if all(f["suficiente"] for f in disponible) else "espera_material"
+        disponible = self._disponibilidad(
+            orden["producto_id"], int(orden["cantidad"])
+        )
+        orden["estado"] = (
+            "validada"
+            if all(material["suficiente"] for material in disponible)
+            else "espera_material"
+        )
         self._guardar({"ordenes.csv": self.tablas["ordenes.csv"]})
         return orden["estado"]
 
@@ -240,23 +306,52 @@ class Fabrica:
         Una falta de material lanza ``MaterialInsuficienteError`` antes del
         retiro; una orden no validada lanza ``TransicionOrdenError``.
         """
-        self._leer_todo(); orden = self._orden(orden_id)
+        self._leer_todo()
+        orden = self._orden(orden_id)
         if orden["estado"] != "validada":
             raise TransicionOrdenError("La orden debe estar validada")
-        materiales = self._disponibilidad(orden["producto_id"], int(orden["cantidad"]))
-        faltantes = [f["material_id"] for f in materiales if not f["suficiente"]]
+        materiales = self._disponibilidad(
+            orden["producto_id"], int(orden["cantidad"])
+        )
+        faltantes = [
+            material["material_id"]
+            for material in materiales
+            if not material["suficiente"]
+        ]
         if faltantes:
             raise MaterialInsuficienteError("Faltan: " + ", ".join(faltantes))
-        inv = {f["material_id"]: f for f in self.tablas["inventario.csv"]}
-        for m in materiales:
-            inv[m["material_id"]]["existencia"] = _numero(m["remanente"])
-            self.tablas["movimientos.csv"].append({"orden_id": orden_id, "material_id": m["material_id"],
-                                                   "cantidad": _numero(m["requerido"]), "tipo": "retiro"})
+        inventario = {
+            fila["material_id"]: fila for fila in self.tablas["inventario.csv"]
+        }
+        for material in materiales:
+            inventario[material["material_id"]]["existencia"] = _numero(
+                material["remanente"]
+            )
+            self.tablas["movimientos.csv"].append(
+                {
+                    "orden_id": orden_id,
+                    "material_id": material["material_id"],
+                    "cantidad": _numero(material["requerido"]),
+                    "tipo": "retiro",
+                }
+            )
         orden["estado"] = "liberada"
-        self._guardar({n: self.tablas[n] for n in ("inventario.csv", "movimientos.csv", "ordenes.csv")})
+        self._guardar(
+            {
+                nombre: self.tablas[nombre]
+                for nombre in ("inventario.csv", "movimientos.csv", "ordenes.csv")
+            }
+        )
         return materiales
 
-    def procesar_unidad(self, orden_id: str, unidad: int, estacion_id: str, aprobado: bool = True, observaciones: str = "") -> None:
+    def procesar_unidad(
+        self,
+        orden_id: str,
+        unidad: int,
+        estacion_id: str,
+        aprobado: bool = True,
+        observaciones: str = "",
+    ) -> None:
         """Registra el paso de una unidad por su siguiente estación.
 
         ``unidad`` comienza en 1. Solo se permite rechazar en una estación
@@ -264,31 +359,67 @@ class Fabrica:
         como estación aprobada: retiene la orden hasta llamar ``retrabajar``
         y repetir esa misma estación.
         """
-        self._leer_todo(); orden = self._orden(orden_id)
+        self._leer_todo()
+        orden = self._orden(orden_id)
         if orden["estado"] not in ("liberada", "en_produccion", "retrabajo"):
             raise TransicionOrdenError("La orden no puede procesar unidades ahora")
-        if isinstance(unidad, bool) or not isinstance(unidad, int) or not 1 <= unidad <= int(orden["cantidad"]):
+        if (
+            isinstance(unidad, bool)
+            or not isinstance(unidad, int)
+            or not 1 <= unidad <= int(orden["cantidad"])
+        ):
             raise ValueError("Unidad fuera del lote")
-        estaciones = sorted(self.tablas["estaciones.csv"], key=lambda f: int(f["secuencia"]))
-        registro_estacion = next((f for f in estaciones if f["estacion_id"] == estacion_id), None)
+        estaciones = sorted(
+            self.tablas["estaciones.csv"], key=lambda fila: int(fila["secuencia"])
+        )
+        registro_estacion = next(
+            (fila for fila in estaciones if fila["estacion_id"] == estacion_id),
+            None,
+        )
         if registro_estacion is None:
             raise KeyError(estacion_id)
-        aprobadas = [f for f in self.tablas["avances.csv"] if f["orden_id"] == orden_id and f["unidad"] == str(unidad) and f["resultado"] == "aprobado"]
+        aprobadas = [
+            fila
+            for fila in self.tablas["avances.csv"]
+            if fila["orden_id"] == orden_id
+            and fila["unidad"] == str(unidad)
+            and fila["resultado"] == "aprobado"
+        ]
         siguiente = len(aprobadas) + 1
         if int(registro_estacion["secuencia"]) != siguiente:
-            raise TransicionOrdenError(f"La unidad {unidad} requiere estación {estaciones[siguiente-1]['estacion_id'] if siguiente <= len(estaciones) else 'ninguna'}")
+            estacion_requerida = (
+                estaciones[siguiente - 1]["estacion_id"]
+                if siguiente <= len(estaciones)
+                else "ninguna"
+            )
+            raise TransicionOrdenError(
+                f"La unidad {unidad} requiere estación {estacion_requerida}"
+            )
         if not aprobado and registro_estacion["requiere_inspeccion"].lower() != "si":
             raise ValueError("El rechazo de calidad solo se registra en estaciones de inspección")
         if not aprobado and not observaciones.strip():
             raise ValueError("El rechazo requiere observaciones")
-        self.tablas["avances.csv"].append({"orden_id": orden_id, "unidad": str(unidad), "estacion_id": estacion_id,
-                                           "resultado": "aprobado" if aprobado else "rechazado", "observaciones": observaciones.strip()})
+        self.tablas["avances.csv"].append(
+            {
+                "orden_id": orden_id,
+                "unidad": str(unidad),
+                "estacion_id": estacion_id,
+                "resultado": "aprobado" if aprobado else "rechazado",
+                "observaciones": observaciones.strip(),
+            }
+        )
         orden["estado"] = "en_produccion" if aprobado else "retenida_calidad"
-        self._guardar({"avances.csv": self.tablas["avances.csv"], "ordenes.csv": self.tablas["ordenes.csv"]})
+        self._guardar(
+            {
+                "avances.csv": self.tablas["avances.csv"],
+                "ordenes.csv": self.tablas["ordenes.csv"],
+            }
+        )
 
     def retrabajar(self, orden_id: str) -> None:
         """Habilita repetir la inspección que retuvo la orden por calidad."""
-        self._leer_todo(); orden = self._orden(orden_id)
+        self._leer_todo()
+        orden = self._orden(orden_id)
         if orden["estado"] != "retenida_calidad":
             raise TransicionOrdenError("Solo una orden retenida puede pasar a retrabajo")
         orden["estado"] = "retrabajo"
@@ -296,22 +427,41 @@ class Fabrica:
 
     def avance(self, orden_id: str) -> dict:
         """Devuelve estado, tamaño del lote y unidades aprobadas en la última estación."""
-        self._leer_todo(); orden = self._orden(orden_id)
-        final = max(self.tablas["estaciones.csv"], key=lambda f: int(f["secuencia"]))["estacion_id"]
-        completas = {f["unidad"] for f in self.tablas["avances.csv"] if f["orden_id"] == orden_id and f["estacion_id"] == final and f["resultado"] == "aprobado"}
-        return {"orden_id": orden_id, "estado": orden["estado"], "cantidad": int(orden["cantidad"]), "aprobadas_empacadas": len(completas)}
+        self._leer_todo()
+        orden = self._orden(orden_id)
+        estacion_final = max(
+            self.tablas["estaciones.csv"], key=lambda fila: int(fila["secuencia"])
+        )["estacion_id"]
+        completas = {
+            fila["unidad"]
+            for fila in self.tablas["avances.csv"]
+            if fila["orden_id"] == orden_id
+            and fila["estacion_id"] == estacion_final
+            and fila["resultado"] == "aprobado"
+        }
+        return {
+            "orden_id": orden_id,
+            "estado": orden["estado"],
+            "cantidad": int(orden["cantidad"]),
+            "aprobadas_empacadas": len(completas),
+        }
 
     def terminar_orden(self, orden_id: str) -> None:
         """Termina la orden cuando cada unidad aprobó la última estación."""
-        progreso = self.avance(orden_id); orden = self._orden(orden_id)
-        if orden["estado"] != "en_produccion" or progreso["aprobadas_empacadas"] != progreso["cantidad"]:
+        progreso = self.avance(orden_id)
+        orden = self._orden(orden_id)
+        if (
+            orden["estado"] != "en_produccion"
+            or progreso["aprobadas_empacadas"] != progreso["cantidad"]
+        ):
             raise TransicionOrdenError("Faltan unidades aprobadas y empacadas")
         orden["estado"] = "terminada"
         self._guardar({"ordenes.csv": self.tablas["ordenes.csv"]})
 
     def cancelar_orden(self, orden_id: str) -> None:
         """Cancela una orden antes de retirar materiales del inventario."""
-        self._leer_todo(); orden = self._orden(orden_id)
+        self._leer_todo()
+        orden = self._orden(orden_id)
         if orden["estado"] not in ("creada", "validada", "espera_material"):
             raise TransicionOrdenError("No se cancela después del retiro de material")
         orden["estado"] = "cancelada"
@@ -323,9 +473,12 @@ class Fabrica:
         Requiere una orden terminada y vinculada a pedido. Las dos escrituras
         P2 no forman una transacción conjunta con los CSV de producción.
         """
-        self._leer_todo(); orden = self._orden(orden_id)
+        self._leer_todo()
+        orden = self._orden(orden_id)
         if orden["estado"] != "terminada" or not orden["pedido_id"]:
-            raise TransicionOrdenError("Solo una orden terminada y vinculada puede habilitar despacho")
+            raise TransicionOrdenError(
+                "Solo una orden terminada y vinculada puede habilitar despacho"
+            )
         self.pedidos.asignar_ruta(orden["pedido_id"], ruta_id)
         self.pedidos.cambiar_estado(orden["pedido_id"], "en_transito")
 
@@ -340,12 +493,30 @@ class Fabrica:
         self._leer_todo()
         if cantidad <= 0 or turno_min <= 0:
             raise ValueError("Cantidad y turno deben ser positivos")
-        estaciones = sorted(self.tablas["estaciones.csv"], key=lambda f: int(f["secuencia"]))
-        tiempos = [_decimal(f["tiempo_estandar_min"], "tiempo_estandar_min") for f in estaciones]
+        estaciones = sorted(
+            self.tablas["estaciones.csv"], key=lambda fila: int(fila["secuencia"])
+        )
+        tiempos = [
+            _decimal(fila["tiempo_estandar_min"], "tiempo_estandar_min")
+            for fila in estaciones
+        ]
         if any(t == 0 for t in tiempos):
             raise ValueError("Los tiempos deben ser positivos")
         ciclo = max(tiempos)
-        return {"primera_unidad_min": sum(tiempos), "lote_min": sum(tiempos) + (cantidad - 1) * ciclo,
-                "cuello_min": ciclo, "cuellos": [f["estacion_id"] for f,t in zip(estaciones,tiempos) if t == ciclo],
-                "takt_min": Decimal(turno_min) / cantidad,
-                "inspecciones": [f["estacion_id"] for f in estaciones if f["requiere_inspeccion"].lower() == "si"]}
+        primera_unidad = sum(tiempos)
+        return {
+            "primera_unidad_min": primera_unidad,
+            "lote_min": primera_unidad + (cantidad - 1) * ciclo,
+            "cuello_min": ciclo,
+            "cuellos": [
+                fila["estacion_id"]
+                for fila, tiempo in zip(estaciones, tiempos)
+                if tiempo == ciclo
+            ],
+            "takt_min": Decimal(turno_min) / cantidad,
+            "inspecciones": [
+                fila["estacion_id"]
+                for fila in estaciones
+                if fila["requiere_inspeccion"].lower() == "si"
+            ],
+        }
