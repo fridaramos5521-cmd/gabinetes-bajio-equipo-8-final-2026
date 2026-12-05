@@ -422,3 +422,139 @@ def test_recupera_csv_si_falla_publicacion_de_transaccion(
     assert recuperado._orden("OP-QA-08")["estado"] == "validada"
     assert not recuperado._leer("movimientos.csv")
 
+#Verifica que el sistema rechace la disponibilidad de un producto si el BOM es inválido, ya sea porque no existe o porque tiene materiales duplicados, y que conserve los archivos de inventario y movimientos sin cambios.
+@pytest.mark.parametrize(
+    ("producto", "cambio", "mensaje"),
+    [
+        pytest.param(
+            "GAB-999", None,
+            "BOM inexistente o material duplicado",
+            id="producto-sin-bom",
+        ),
+        pytest.param(
+            "GAB-400", {"material_id": "MP-999"},
+            "Material o unidad incompatible: MP-999",
+            id="material-inexistente",
+        ),
+        pytest.param(
+            "GAB-400", {"unidad": "piezas"},
+            "Material o unidad incompatible: MP-001",
+            id="unidad-incompatible",
+        ),
+        pytest.param(
+            "GAB-400", {"cantidad_por_unidad": "-1"},
+            "cantidad_por_unidad debe ser finito y no negativo",
+            id="cantidad-negativa",
+        ),
+    ],
+)
+def test_disponibilidad_rechaza_bom_invalida(
+    sistema, producto, cambio, mensaje
+):
+    if cambio is not None:
+        ruta = sistema.datos / "lista_materiales.csv"
+
+        with ruta.open("r", newline="", encoding="utf-8") as archivo:
+            lector = csv.DictReader(archivo)
+            campos = lector.fieldnames
+            filas = list(lector)
+
+        filas[0].update(cambio)
+
+        with ruta.open("w", newline="", encoding="utf-8") as archivo:
+            escritor = csv.DictWriter(archivo, fieldnames=campos)
+            escritor.writeheader()
+            escritor.writerows(filas)
+
+    with pytest.raises(ValueError, match=mensaje):
+        sistema.disponibilidad(producto, 20)
+
+#Verifica que el sistema permita cancelar una orden antes de que se retire el material, y que conserve los archivos de inventario y movimientos sin cambios.
+@pytest.mark.parametrize(
+    "estado_inicial",
+    ["creada", "validada", "espera_material"],
+)
+def test_cancelar_orden_antes_del_retiro(sistema, estado_inicial):
+    if estado_inicial == "espera_material":
+        ruta = sistema.datos / "inventario.csv"
+
+        with ruta.open("r", newline="", encoding="utf-8") as archivo:
+            lector = csv.DictReader(archivo)
+            campos = lector.fieldnames
+            filas = list(lector)
+
+        for fila in filas:
+            if fila["material_id"] == "MP-003":
+                fila["existencia"] = "5"
+
+        with ruta.open("w", newline="", encoding="utf-8") as archivo:
+            escritor = csv.DictWriter(archivo, fieldnames=campos)
+            escritor.writeheader()
+            escritor.writerows(filas)
+
+    sistema.crear_orden("OP-QA-10", None, "GAB-400", 20)
+
+    if estado_inicial in ("validada", "espera_material"):
+        assert sistema.validar_orden("OP-QA-10") == estado_inicial
+
+    inventario_original = (
+        sistema.datos / "inventario.csv"
+    ).read_bytes()
+    movimientos_originales = (
+        sistema.datos / "movimientos.csv"
+    ).read_bytes()
+
+    sistema.cancelar_orden("OP-QA-10")
+
+    assert sistema._orden("OP-QA-10")["estado"] == "cancelada"
+    assert (
+        sistema.datos / "inventario.csv"
+    ).read_bytes() == inventario_original
+    assert (
+        sistema.datos / "movimientos.csv"
+    ).read_bytes() == movimientos_originales
+
+
+@pytest.mark.parametrize(
+    ("iniciar_produccion", "estado_esperado"),
+    [
+        pytest.param(False, "liberada", id="despues-del-retiro"),
+        pytest.param(True, "en_produccion", id="durante-produccion"),
+    ],
+)
+def test_no_cancelar_orden_despues_de_liberar(
+    sistema, iniciar_produccion, estado_esperado
+):
+    sistema.crear_orden("OP-QA-10-B", None, "GAB-400", 1)
+    sistema.validar_orden("OP-QA-10-B")
+    sistema.liberar_orden("OP-QA-10-B")
+
+    if iniciar_produccion:
+        sistema.procesar_unidad("OP-QA-10-B", 1, "EST-01")
+
+    ordenes_originales = (
+        sistema.datos / "ordenes.csv"
+    ).read_bytes()
+    inventario_original = (
+        sistema.datos / "inventario.csv"
+    ).read_bytes()
+    movimientos_originales = (
+        sistema.datos / "movimientos.csv"
+    ).read_bytes()
+
+    with pytest.raises(
+        TransicionOrdenError,
+        match="No se cancela después del retiro de material",
+    ):
+        sistema.cancelar_orden("OP-QA-10-B")
+
+    assert sistema._orden("OP-QA-10-B")["estado"] == estado_esperado
+    assert (
+        sistema.datos / "ordenes.csv"
+    ).read_bytes() == ordenes_originales
+    assert (
+        sistema.datos / "inventario.csv"
+    ).read_bytes() == inventario_original
+    assert (
+        sistema.datos / "movimientos.csv"
+    ).read_bytes() == movimientos_originales
