@@ -128,3 +128,43 @@ def test_rn04_rechaza_vinculo_invalido_sin_crear_orden(
         sistema.crear_orden("OP-QA-01", pedido_id, producto, cantidad)
 
     assert ruta_ordenes.read_bytes() == contenido_original
+
+#Verificar que el sistema permita producir cuando las existencias son exactamente iguales a lo que necesita la orden.
+def test_disponibilidad_exacta_permite_liberar_sin_stock_negativo(sistema):
+    requeridos = {
+        "MP-001": "120",
+        "MP-002": "320",
+        "MP-003": "10",
+        "MP-004": "60",
+    }
+
+    ruta = sistema.datos / "inventario.csv"
+
+    with ruta.open("r", newline="", encoding="utf-8") as archivo:
+        lector = csv.DictReader(archivo)
+        campos = lector.fieldnames
+        filas = list(lector)
+
+    for fila in filas:
+        fila["existencia"] = requeridos[fila["material_id"]]
+
+    with ruta.open("w", newline="", encoding="utf-8") as archivo:
+        escritor = csv.DictWriter(archivo, fieldnames=campos)
+        escritor.writeheader()
+        escritor.writerows(filas)
+
+    materiales = sistema.disponibilidad("GAB-400", 20)
+
+    assert all(m["suficiente"] for m in materiales)
+    assert all(m["remanente"] == 0 for m in materiales)
+    assert all(m["bajo_minimo"] for m in materiales)
+
+    sistema.crear_orden("OP-QA-02", None, "GAB-400", 20)
+    assert sistema.validar_orden("OP-QA-02") == "validada"
+
+    sistema.liberar_orden("OP-QA-02")
+
+    inventario = sistema._leer("inventario.csv")
+
+    assert all(m["existencia"] == "0" for m in inventario)
+    assert len(sistema._leer("movimientos.csv")) == 4
