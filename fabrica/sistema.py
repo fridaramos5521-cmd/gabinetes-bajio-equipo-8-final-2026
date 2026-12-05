@@ -37,6 +37,10 @@ ESQUEMAS = {
 
 
 def _decimal(valor: str, campo: str) -> Decimal:
+    """Convierte un dato CSV a decimal finito y no negativo.
+
+    ``campo`` se incluye en el error para identificar el dato incorrecto.
+    """
     try:
         n = Decimal(valor)
     except (InvalidOperation, TypeError) as exc:
@@ -47,6 +51,7 @@ def _decimal(valor: str, campo: str) -> Decimal:
 
 
 def _numero(n: Decimal) -> str:
+    """Serializa un Decimal sin exponente para escribirlo en los CSV."""
     return format(n.normalize(), "f")
 
 
@@ -54,6 +59,11 @@ class Fabrica:
     """Coordina P1 inventario, P2 pedidos y P3 producción académica."""
 
     def __init__(self, datos: str | Path):
+        """Abre los CSV de ``datos`` y recupera una escritura P3 interrumpida.
+
+        Los gestores de clientes, rutas y pedidos pertenecen al módulo P2.
+        La carpeta debe contener los catálogos descritos en docs/DATOS_CSV.md.
+        """
         self.datos = Path(datos).resolve()
         self.datos.mkdir(parents=True, exist_ok=True)
         self._recuperar()
@@ -63,6 +73,11 @@ class Fabrica:
         self._leer_todo()
 
     def _recuperar(self) -> None:
+        """Restaura los CSV respaldados si quedó un diario de escritura.
+
+        El diario guarda el contenido anterior de cada archivo afectado;
+        ``None`` indica que el archivo todavía no existía.
+        """
         diario = self.datos / ".transaccion_pendiente.json"
         if not diario.exists():
             return
@@ -78,6 +93,11 @@ class Fabrica:
         diario.unlink()
 
     def _leer(self, nombre: str) -> list[dict[str, str]]:
+        """Lee un CSV P3 y comprueba encabezados y filas completas.
+
+        Los tres registros operativos pueden faltar y se interpretan vacíos.
+        Los catálogos de inventario, materiales y estaciones son obligatorios.
+        """
         ruta = self.datos / nombre
         if not ruta.exists():
             if nombre in ("ordenes.csv", "movimientos.csv", "avances.csv"):
@@ -93,6 +113,7 @@ class Fabrica:
         return filas
 
     def _leer_todo(self) -> None:
+        """Actualiza las tablas en memoria y valida claves y secuencias básicas."""
         self.tablas = {nombre: self._leer(nombre) for nombre in ESQUEMAS}
         inv = self.tablas["inventario.csv"]
         if len({f["material_id"] for f in inv}) != len(inv):
@@ -108,7 +129,12 @@ class Fabrica:
             raise ValueError("Orden duplicada")
 
     def _guardar(self, cambios: dict[str, list[dict[str, str]]]) -> None:
-        """Publica varios CSV o los restaura desde el diario tras una falla."""
+        """Publica los CSV indicados y restaura sus versiones previas si falla.
+
+        Primero registra los bytes anteriores en un diario; después sustituye
+        cada CSV mediante un archivo temporal en el mismo directorio. Solo
+        coordina los CSV incluidos en ``cambios`` y presupone un escritor.
+        """
         respaldo = {}
         for nombre in cambios:
             ruta = self.datos / nombre
@@ -132,17 +158,24 @@ class Fabrica:
             raise
 
     def _orden(self, orden_id: str) -> dict[str, str]:
+        """Busca una orden cargada en memoria o lanza ``KeyError``."""
         for orden in self.tablas["ordenes.csv"]:
             if orden["orden_id"] == orden_id:
                 return orden
         raise KeyError(f"Orden inexistente: {orden_id}")
 
     def disponibilidad(self, producto: str, cantidad: int) -> list[dict]:
-        """Consulta materiales sin reservar ni modificar archivos."""
+        """Consulta la BOM de un lote sin reservar ni modificar archivos.
+
+        Cada elemento devuelve material, cantidad requerida, existencia,
+        remanente, suficiencia y alerta de stock mínimo. La alerta no bloquea
+        una orden cuando la existencia alcanza para producir el lote.
+        """
         self._leer_todo()
         return self._disponibilidad(producto, cantidad)
 
     def _disponibilidad(self, producto: str, cantidad: int) -> list[dict]:
+        """Calcula materiales con las tablas cargadas y valida BOM y unidades."""
         if isinstance(cantidad, bool) or not isinstance(cantidad, int) or cantidad <= 0:
             raise ValueError("La cantidad debe ser un entero positivo")
         inventario = {f["material_id"]: f for f in self.tablas["inventario.csv"]}
@@ -164,6 +197,12 @@ class Fabrica:
         return resultado
 
     def crear_orden(self, orden_id: str, pedido_id: str | None, producto: str, cantidad: int) -> dict:
+        """Crea una orden única en estado ``creada`` y devuelve su registro.
+
+        Si se proporciona ``pedido_id``, el pedido P2 debe estar pendiente y
+        coincidir en producto y cantidad. ``None`` representa producción a
+        inventario. La operación valida la BOM, pero no retira materiales.
+        """
         self._leer_todo()
         if not orden_id or any(f["orden_id"] == orden_id for f in self.tablas["ordenes.csv"]):
             raise ValueError("Orden vacía o duplicada")
@@ -181,6 +220,11 @@ class Fabrica:
         return orden.copy()
 
     def validar_orden(self, orden_id: str) -> str:
+        """Pasa una orden creada a ``validada`` o ``espera_material``.
+
+        Puede repetirse cuando la orden estaba en espera. Devuelve el estado
+        guardado; todavía no modifica el inventario.
+        """
         self._leer_todo(); orden = self._orden(orden_id)
         if orden["estado"] not in ("creada", "espera_material"):
             raise TransicionOrdenError("Solo se valida una orden creada o en espera")
@@ -190,7 +234,12 @@ class Fabrica:
         return orden["estado"]
 
     def liberar_orden(self, orden_id: str) -> list[dict]:
-        """Descuenta todos los insumos y registra la liberación en una transacción."""
+        """Revalida existencias, retira el lote y devuelve sus materiales.
+
+        Guarda juntos inventario, movimientos y orden mediante el diario P3.
+        Una falta de material lanza ``MaterialInsuficienteError`` antes del
+        retiro; una orden no validada lanza ``TransicionOrdenError``.
+        """
         self._leer_todo(); orden = self._orden(orden_id)
         if orden["estado"] != "validada":
             raise TransicionOrdenError("La orden debe estar validada")
@@ -208,6 +257,13 @@ class Fabrica:
         return materiales
 
     def procesar_unidad(self, orden_id: str, unidad: int, estacion_id: str, aprobado: bool = True, observaciones: str = "") -> None:
+        """Registra el paso de una unidad por su siguiente estación.
+
+        ``unidad`` comienza en 1. Solo se permite rechazar en una estación
+        marcada como inspección y con observaciones. El rechazo no cuenta
+        como estación aprobada: retiene la orden hasta llamar ``retrabajar``
+        y repetir esa misma estación.
+        """
         self._leer_todo(); orden = self._orden(orden_id)
         if orden["estado"] not in ("liberada", "en_produccion", "retrabajo"):
             raise TransicionOrdenError("La orden no puede procesar unidades ahora")
@@ -231,6 +287,7 @@ class Fabrica:
         self._guardar({"avances.csv": self.tablas["avances.csv"], "ordenes.csv": self.tablas["ordenes.csv"]})
 
     def retrabajar(self, orden_id: str) -> None:
+        """Habilita repetir la inspección que retuvo la orden por calidad."""
         self._leer_todo(); orden = self._orden(orden_id)
         if orden["estado"] != "retenida_calidad":
             raise TransicionOrdenError("Solo una orden retenida puede pasar a retrabajo")
@@ -238,12 +295,14 @@ class Fabrica:
         self._guardar({"ordenes.csv": self.tablas["ordenes.csv"]})
 
     def avance(self, orden_id: str) -> dict:
+        """Devuelve estado, tamaño del lote y unidades aprobadas en la última estación."""
         self._leer_todo(); orden = self._orden(orden_id)
         final = max(self.tablas["estaciones.csv"], key=lambda f: int(f["secuencia"]))["estacion_id"]
         completas = {f["unidad"] for f in self.tablas["avances.csv"] if f["orden_id"] == orden_id and f["estacion_id"] == final and f["resultado"] == "aprobado"}
         return {"orden_id": orden_id, "estado": orden["estado"], "cantidad": int(orden["cantidad"]), "aprobadas_empacadas": len(completas)}
 
     def terminar_orden(self, orden_id: str) -> None:
+        """Termina la orden cuando cada unidad aprobó la última estación."""
         progreso = self.avance(orden_id); orden = self._orden(orden_id)
         if orden["estado"] != "en_produccion" or progreso["aprobadas_empacadas"] != progreso["cantidad"]:
             raise TransicionOrdenError("Faltan unidades aprobadas y empacadas")
@@ -251,6 +310,7 @@ class Fabrica:
         self._guardar({"ordenes.csv": self.tablas["ordenes.csv"]})
 
     def cancelar_orden(self, orden_id: str) -> None:
+        """Cancela una orden antes de retirar materiales del inventario."""
         self._leer_todo(); orden = self._orden(orden_id)
         if orden["estado"] not in ("creada", "validada", "espera_material"):
             raise TransicionOrdenError("No se cancela después del retiro de material")
@@ -258,6 +318,11 @@ class Fabrica:
         self._guardar({"ordenes.csv": self.tablas["ordenes.csv"]})
 
     def despachar(self, orden_id: str, ruta_id: str) -> None:
+        """Delega a P2 la asignación de ruta y el paso a ``en_transito``.
+
+        Requiere una orden terminada y vinculada a pedido. Las dos escrituras
+        P2 no forman una transacción conjunta con los CSV de producción.
+        """
         self._leer_todo(); orden = self._orden(orden_id)
         if orden["estado"] != "terminada" or not orden["pedido_id"]:
             raise TransicionOrdenError("Solo una orden terminada y vinculada puede habilitar despacho")
@@ -265,6 +330,13 @@ class Fabrica:
         self.pedidos.cambiar_estado(orden["pedido_id"], "en_transito")
 
     def capacidad(self, cantidad: int, turno_min: int = 450) -> dict:
+        """Estima cuello, takt y duración ideal usando tiempos estándar.
+
+        ``turno_min`` es el tiempo disponible supuesto, 450 min por defecto.
+        La primera unidad suma los tiempos de todas las estaciones; cada
+        unidad adicional agrega el mayor tiempo de estación. El lote ideal
+        presupone estaciones solapadas y no incluye paros ni retrabajo.
+        """
         self._leer_todo()
         if cantidad <= 0 or turno_min <= 0:
             raise ValueError("Cantidad y turno deben ser positivos")
