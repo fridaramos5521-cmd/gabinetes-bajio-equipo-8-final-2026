@@ -1,5 +1,5 @@
 """Pruebas de integración P1–P3 y vínculo con pedido P2."""
-
+import os
 import csv
 import shutil
 from pathlib import Path
@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from fabrica import Fabrica, MaterialInsuficienteError, TransicionOrdenError
+from rutas_app.excepciones import ReferenciaInvalidaError
+from rutas_app.ruta import Ruta
 
 
 @pytest.fixture
@@ -324,3 +326,99 @@ def test_no_terminar_orden_con_unidades_incompletas(sistema):
 
     assert progreso["estado"] == "en_produccion"
     assert progreso["aprobadas_empacadas"] == 0
+
+#Verifica que el sistema rechace la asignación de una ruta incompatible con el origen y destino del pedido, y que conserve el pedido en situación pendiente.
+def test_despacho_rechaza_ruta_incompatible_y_conserva_pedido(sistema):
+    sistema.crear_orden("OP-QA-07", "PED-0101", "GAB-400", 20)
+    sistema.validar_orden("OP-QA-07")
+    sistema.liberar_orden("OP-QA-07")
+
+    for unidad in range(1, 21):
+        for etapa in range(1, 7):
+            sistema.procesar_unidad(
+                "OP-QA-07", unidad, f"EST-{etapa:02}"
+            )
+
+    sistema.terminar_orden("OP-QA-07")
+
+    # Ruta existente, pero incompatible con el pedido.
+    sistema.rutas.agregar_ruta(
+        Ruta(
+            "RUTA-QA-07",
+            "Querétaro",
+            "León",
+            100,
+            110,
+            "Transportista QA",
+        )
+    )
+
+    ruta_pedidos = sistema.datos / "pedidos.csv"
+    pedidos_originales = ruta_pedidos.read_bytes()
+
+    with pytest.raises(
+        ReferenciaInvalidaError,
+        match="no coincide con el origen y destino",
+    ):
+        sistema.despachar("OP-QA-07", "RUTA-QA-07")
+
+    pedido = sistema.pedidos.buscar_pedido("PED-0101")
+
+    assert pedido.situacion == "pendiente"
+    assert pedido.ruta is None
+    assert ruta_pedidos.read_bytes() == pedidos_originales
+    assert sistema._orden("OP-QA-07")["estado"] == "terminada"
+
+#Verifica que si ocurre un fallo durante la publicación de los archivos de inventario y movimientos, el sistema recupere los CSV originales y no deje archivos temporales.
+def test_recupera_csv_si_falla_publicacion_de_transaccion(
+    sistema, monkeypatch
+):
+    sistema.crear_orden("OP-QA-08", None, "GAB-400", 20)
+    assert sistema.validar_orden("OP-QA-08") == "validada"
+
+    archivos = ("inventario.csv", "movimientos.csv", "ordenes.csv")
+
+    originales = {
+        nombre: (sistema.datos / nombre).read_bytes()
+        for nombre in archivos
+    }
+
+    reemplazo_real = os.replace
+    fallo_inyectado = False
+
+    def reemplazo_con_fallo(origen, destino):
+        nonlocal fallo_inyectado
+
+        if (
+            Path(destino).name == "movimientos.csv"
+            and not fallo_inyectado
+        ):
+            fallo_inyectado = True
+            raise OSError(
+                "Fallo simulado durante la publicación de movimientos"
+            )
+
+        return reemplazo_real(origen, destino)
+
+    monkeypatch.setattr(
+        "fabrica.sistema.os.replace",
+        reemplazo_con_fallo,
+    )
+
+    with pytest.raises(OSError, match="Fallo simulado"):
+        sistema.liberar_orden("OP-QA-08")
+
+    assert fallo_inyectado
+
+    for nombre, contenido in originales.items():
+        assert (sistema.datos / nombre).read_bytes() == contenido
+
+    assert not (
+        sistema.datos / ".transaccion_pendiente.json"
+    ).exists()
+
+    recuperado = Fabrica(sistema.datos)
+
+    assert recuperado._orden("OP-QA-08")["estado"] == "validada"
+    assert not recuperado._leer("movimientos.csv")
+
