@@ -1,0 +1,5 @@
+material_id,nombre,unidad,existencia,stock_minimo
+MP-001,Lámina de acero calibre 20,kg,450,200
+MP-002,Tornillo hexagonal 1/4,piezas,12000,5000
+MP-003,Pintura industrial gris RAL 7035,litros,80,100
+MP-004,Cable eléctrico calibre 12 AWG,metros,300,150

@@ -1,0 +1,5 @@
+producto_id,material_id,cantidad_por_unidad,unidad
+GAB-400,MP-001,6,kg
+GAB-400,MP-002,16,piezas
+GAB-400,MP-003,0.5,litros
+GAB-400,MP-004,3,metros

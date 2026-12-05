@@ -1,0 +1,7 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {"name": "Verificar caso", "type": "debugpy", "request": "launch", "module": "fabrica", "args": ["verificar"], "console": "integratedTerminal"},
+    {"name": "Demostración integrada", "type": "debugpy", "request": "launch", "module": "fabrica", "args": ["demo"], "console": "integratedTerminal"}
+  ]
+}

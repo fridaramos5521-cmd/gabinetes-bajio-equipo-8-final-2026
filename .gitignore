@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+.venv/
+.transaccion_pendiente.json
+*.restaurar
+.vscode/settings.json

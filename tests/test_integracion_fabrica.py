@@ -1,0 +1,106 @@
+"""Pruebas de integración P1–P3 y vínculo con pedido P2."""
+
+import csv
+import shutil
+from pathlib import Path
+
+import pytest
+
+from fabrica import Fabrica, TransicionOrdenError
+
+
+@pytest.fixture
+def sistema(tmp_path):
+    origen = Path(__file__).resolve().parent.parent / "datos"
+    for archivo in origen.glob("*.csv"):
+        shutil.copy2(archivo, tmp_path / archivo.name)
+    return Fabrica(tmp_path)
+
+
+def test_capacidad_y_material_del_caso(sistema):
+    r = sistema.capacidad(20)
+    assert r["lote_min"] == 278
+    assert r["cuellos"] == ["EST-03"]
+    assert r["takt_min"] == 22.5
+    assert r["inspecciones"] == ["EST-03", "EST-04", "EST-06"]
+    m = sistema.disponibilidad("GAB-400", 20)
+    assert all(x["suficiente"] for x in m)
+    assert next(x for x in m if x["material_id"] == "MP-003")["bajo_minimo"]
+
+
+def test_liberacion_descontar_todo_y_una_sola_vez(sistema):
+    sistema.crear_orden("OP-0101", "PED-0101", "GAB-400", 20)
+    assert sistema.validar_orden("OP-0101") == "validada"
+    sistema.liberar_orden("OP-0101")
+    stock = {x["material_id"]: x["existencia"] for x in sistema._leer("inventario.csv")}
+    assert stock == {"MP-001": "330", "MP-002": "11680", "MP-003": "70", "MP-004": "240"}
+    assert len(sistema._leer("movimientos.csv")) == 4
+    with pytest.raises(TransicionOrdenError):
+        sistema.liberar_orden("OP-0101")
+    assert len(sistema._leer("movimientos.csv")) == 4
+
+
+def test_faltante_no_genera_retiros(sistema):
+    ruta = sistema.datos / "inventario.csv"
+    texto = ruta.read_text(encoding="utf-8").replace("MP-003,Pintura industrial gris RAL 7035,litros,80,100", "MP-003,Pintura industrial gris RAL 7035,litros,5,100")
+    ruta.write_text(texto, encoding="utf-8")
+    sistema.crear_orden("OP-0101", "PED-0101", "GAB-400", 20)
+    assert sistema.validar_orden("OP-0101") == "espera_material"
+    with pytest.raises(TransicionOrdenError):
+        sistema.liberar_orden("OP-0101")
+    assert not sistema._leer("movimientos.csv")
+    assert next(x for x in sistema._leer("inventario.csv") if x["material_id"] == "MP-003")["existencia"] == "5"
+
+
+def test_calidad_retiene_y_retrabajo_permite_continuar(sistema):
+    sistema.crear_orden("OP-1", None, "GAB-400", 1)
+    sistema.validar_orden("OP-1"); sistema.liberar_orden("OP-1")
+    sistema.procesar_unidad("OP-1", 1, "EST-01")
+    sistema.procesar_unidad("OP-1", 1, "EST-02")
+    with pytest.raises(TransicionOrdenError):
+        sistema.procesar_unidad("OP-1", 1, "EST-04")
+    sistema.procesar_unidad("OP-1", 1, "EST-03", False, "Soldadura incompleta")
+    assert sistema.avance("OP-1")["estado"] == "retenida_calidad"
+    with pytest.raises(TransicionOrdenError):
+        sistema.procesar_unidad("OP-1", 1, "EST-03")
+    sistema.retrabajar("OP-1")
+    for n in range(3, 7):
+        sistema.procesar_unidad("OP-1", 1, f"EST-{n:02}")
+    assert sistema.avance("OP-1")["aprobadas_empacadas"] == 1
+    sistema.terminar_orden("OP-1")
+    assert sistema.avance("OP-1")["estado"] == "terminada"
+    with pytest.raises(TransicionOrdenError):
+        sistema.despachar("OP-1", "RUTA-010")
+
+
+def test_pedido_no_pasa_a_transito_antes_de_terminar(sistema):
+    sistema.crear_orden("OP-0101", "PED-0101", "GAB-400", 20)
+    with pytest.raises(TransicionOrdenError):
+        sistema.despachar("OP-0101", "RUTA-010")
+    assert sistema.pedidos.buscar_pedido("PED-0101").situacion == "pendiente"
+
+
+def test_recuperacion_de_diario_interrumpido(sistema):
+    import base64, json
+    ruta = sistema.datos / "inventario.csv"
+    original = ruta.read_bytes()
+    diario = sistema.datos / ".transaccion_pendiente.json"
+    diario.write_text(json.dumps({"inventario.csv": base64.b64encode(original).decode()}), encoding="utf-8")
+    ruta.write_text("corrupto", encoding="utf-8")
+    Fabrica(sistema.datos)
+    assert ruta.read_bytes() == original
+    assert not diario.exists()
+
+
+def test_cadena_completa_hasta_despacho_simulado(sistema):
+    sistema.crear_orden("OP-0101", "PED-0101", "GAB-400", 20)
+    sistema.validar_orden("OP-0101")
+    sistema.liberar_orden("OP-0101")
+    for unidad in range(1, 21):
+        for etapa in range(1, 7):
+            sistema.procesar_unidad("OP-0101", unidad, f"EST-{etapa:02}")
+    sistema.terminar_orden("OP-0101")
+    sistema.despachar("OP-0101", "RUTA-010")
+    assert sistema.avance("OP-0101")["aprobadas_empacadas"] == 20
+    assert sistema.pedidos.buscar_pedido("PED-0101").situacion == "en_transito"
+    assert sistema.pedidos.buscar_pedido("PED-0101").ruta.clave == "RUTA-010"
