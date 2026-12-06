@@ -31,6 +31,19 @@ python -m fabrica demo
 - [Diccionario de CSV](docs/DATOS_CSV.md)
 - [Entrega a Ángel para pruebas](docs/GUIA_QA_ANGEL.md)
 
+## Verificación de la entrega
+
+La versión integrada en `main` reúne las pruebas heredadas de P2 y los casos de integración de fábrica ampliados por Ángel. Para repetir la comprobación desde la raíz del repositorio:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+python -m fabrica verificar
+python -m fabrica demo
+```
+
+En la revisión local del 6 de diciembre de 2026, `pytest` informó **114 pruebas aprobadas** y `verificar` confirmó el pedido de 20 unidades, la suficiencia de materiales, la alerta de pintura, el cuello en EST-03 y el takt de 22.5 min/unidad. Las capturas fechadas de ejecución corresponden al Anexo B del informe, a cargo de Ángel.
+
 ## Cifras y supuestos del caso
 
 PED-0101 solicita 20 gabinetes GAB-400. La BOM total es 120 kg de lámina, 320 tornillos, 10 L de pintura y 60 m de cable. La pintura inicial (80 L) está por debajo del mínimo (100 L), pero alcanza para el pedido: el mínimo genera alerta, no bloqueo. Los tiempos estándar de EST-01 a EST-06 son 6, 8, 12, 10, 9 y 5 min. Con un turno **supuesto** de 450 min, el cuello es EST-03 (12 min/unidad), el takt es 22.5 min/unidad y el lote ideal solapado requiere 278 min. No se calcula una fecha real de entrega.
