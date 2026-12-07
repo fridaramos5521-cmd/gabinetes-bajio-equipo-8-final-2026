@@ -43,6 +43,8 @@ python -m fabrica verificar
 python -m fabrica demo
 ```
 
+Para presentar el recorrido completo con identificadores, estados y pausas legibles en una grabación, ejecutar `python -m fabrica demo --confirmar-entrega --ritmo-video`. La confirmación de entrega y la ruta son simuladas; la demostración trabaja sobre una copia temporal de los CSV.
+
 En la revisión local del 6 de diciembre de 2026, `pytest` informó **114 pruebas aprobadas** y `verificar` confirmó el pedido de 20 unidades, la suficiencia de materiales, la alerta de pintura, el cuello en EST-03 y el takt de 22.5 min/unidad. Las capturas fechadas de ejecución corresponden al Anexo B del informe, a cargo de Ángel.
 
 ## Cifras y supuestos del caso
