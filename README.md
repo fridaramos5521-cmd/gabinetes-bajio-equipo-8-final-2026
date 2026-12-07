@@ -9,9 +9,10 @@ Abre la carpeta raíz del repositorio en VS Code, selecciona Python 3.10 o super
 ```powershell
 python -m fabrica verificar
 python -m fabrica demo
+python -m fabrica demo --confirmar-entrega
 ```
 
-`verificar` consulta los CSV sin modificarlos. `demo` trabaja con una copia temporal: crea OP-0101, retira materiales, registra 20 unidades conformes y usa una ruta **ficticia** para mostrar el despacho. Los archivos originales de `datos/` conservan PED-0101 pendiente y sin ruta. `.vscode/launch.json` ofrece ambos comandos en **Run and Debug**.
+`verificar` consulta los CSV sin modificarlos. `demo` trabaja con una copia temporal: crea OP-0101, retira materiales, registra 20 unidades conformes y usa una ruta **ficticia** para mostrar el despacho. La opción `--confirmar-entrega` agrega la transición digital de `en_transito` a `entregado` para una demostración completa. Esta confirmación es simulada; no representa una entrega física. Los archivos originales de `datos/` conservan PED-0101 pendiente y sin ruta. `.vscode/launch.json` ofrece los comandos básicos en **Run and Debug**.
 
 ## Estructura
 

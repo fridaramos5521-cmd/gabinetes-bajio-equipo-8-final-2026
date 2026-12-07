@@ -54,7 +54,9 @@ def _imprimir_verificacion(sistema: Fabrica) -> Pedido:
     return pedido
 
 
-def _ejecutar_demo(sistema: Fabrica, pedido: Pedido) -> None:
+def _ejecutar_demo(
+    sistema: Fabrica, pedido: Pedido, confirmar_entrega: bool = False
+) -> None:
     """Registra el recorrido digital del pedido en los CSV temporales."""
     sistema.crear_orden("OP-0101", pedido.folio, pedido.producto, pedido.cantidad)
     sistema.validar_orden("OP-0101")
@@ -69,6 +71,12 @@ def _ejecutar_demo(sistema: Fabrica, pedido: Pedido) -> None:
         "Pedido P2 tras despacho simulado:",
         sistema.pedidos.buscar_pedido("PED-0101").situacion,
     )
+    if confirmar_entrega:
+        sistema.pedidos.cambiar_estado(pedido.folio, "entregado")
+        print(
+            "Pedido P2 tras confirmación simulada de entrega:",
+            sistema.pedidos.buscar_pedido(pedido.folio).situacion,
+        )
     print("La demostración usó una copia temporal; datos/ permanece sin cambios.")
 
 
@@ -77,11 +85,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Gabinetes Eléctricos del Bajío")
     parser.add_argument("comando", choices=["verificar", "demo"])
     parser.add_argument(
+        "--confirmar-entrega",
+        action="store_true",
+        help="En demo, confirma digitalmente la entrega después del despacho.",
+    )
+    parser.add_argument(
         "--datos",
         type=Path,
         default=Path(__file__).resolve().parent.parent / "datos",
     )
     args = parser.parse_args()
+    if args.confirmar_entrega and args.comando != "demo":
+        parser.error("--confirmar-entrega solo se usa con demo")
     if args.comando == "verificar":
         _imprimir_verificacion(Fabrica(args.datos))
         return
@@ -93,7 +108,7 @@ def main() -> None:
             shutil.copy2(archivo, destino / archivo.name)
         sistema = Fabrica(destino)
         pedido = _imprimir_verificacion(sistema)
-        _ejecutar_demo(sistema, pedido)
+        _ejecutar_demo(sistema, pedido, confirmar_entrega=args.confirmar_entrega)
 
 
 if __name__ == "__main__":
